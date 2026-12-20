@@ -115,7 +115,10 @@ def load_dump(path: str) -> dict[int, int]:
     with open(path, "r", encoding="utf-8") as f:
         d = json.load(f)
     if isinstance(d, dict) and "rows" in d:
-        return {i: h32(v) for i, v in enumerate(d["rows"])}
+        if isinstance(d["rows"], dict):
+            return {int(k): h32(v) for k, v in d["rows"].items()}
+        if isinstance(d["rows"], list):
+            return {i: h32(v) for i, v in enumerate(d["rows"])}
     if isinstance(d, dict) and "ff_rows" in d:
         return {int(k): h32(v) for k, v in d["ff_rows"].items()}
     if isinstance(d, dict):

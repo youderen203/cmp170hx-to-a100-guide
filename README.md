@@ -214,13 +214,38 @@ GA100 熔丝由 **FF 覆盖池（`rows 222..486`，后者覆盖前者）** 与 *
 | **段 1 · 金丝雀** | 1 行 FF | `C2/B39`（清 `bit 9`，保留原其余位含 `bit 1`；常见原值 `0x0782 → 0x0582`，即 `0x058209c2`） | 活体检验本窗 VPP 与写/回读通路；异常立即止损，零硬行风险 |
 | **段 2 · 全套 FF 解锁** | ~21 行 FF | ① **80 GiB 显存**：`C1/B5, B6, B7, B19, B20`（对齐本卡 `FBP/FBPA/FBIO/ROP_L2` 坏块）；<br>② **满血 SM + 5×NVDEC**：`C1/B8`（合并 5×NVDEC）+ `C1/B11..B17`（对齐本卡坏 TPC/PES）；<br>③ **PCIe Gen4**：按本卡原值清对应屏蔽位——`C2/B47`（常见 `0x0059 → 0x0051`，即 `0x00510bc2`）、`C2/B49`（常见 `0x00e4 → 0x0024`，即 `0x00240c42`）；<br>④ **媒体 / MIG / NVLink**：`C1/B9`（常见 `0x0004 → 0x0000`，即 `0x00000241`）、`C1/B23`（按 `OPT_SYS_PIPE_DEFECTIVE` 计算，严防误关 `SYS_PIPE 0`；全完好时为 `0x000005c1`）；<br>⑤ **RECONFIG 清零**：按本卡 `C1/B24..B28` 实际非零字节动态清零（如 `C1/B26` / `C1/B27`）；<br>⑥ **全精度算力解锁**：`C2/B78 (0x00001382)` + **`C2/B79`（保留本卡高字节清低字节）** | 全部在可覆写 FF 池内，共享块合并写入省 OTP 行 |
 | **段 3 · 8 行硬行增量** | 4 对（8 行） | 全部严格只写 delta，且烧前断言 `(cur & delta) == 0` 并过 RIR 双布局校验：<br>① **`rows 6/7`**：核心必烧 `bit 27`（FP64 满速）+ `bit 28`（`OPT_ECC_EN`，**严禁碰 bit 29 `ECC_EN_CONTROL`!**），可选 `bit 18`（OpenGL，合并 delta `0x18040000`）；<br>② **`rows 48/49`**：delta `0x00000020`（`OPT_ROW_REMAPPER_EN`）；<br>③ **`rows 22/23`** *(vGPU / SR-IOV 必选，纯算力可选)*：delta `0x00080000`（`OPT_VGX_EN`）；<br>④ **`rows 2/3`** *(可选)*：delta `0x00200000`（TTU / poison） | 不可逆位放在中后段，确保 VPP 与通路已被前 22 行充分证实 |
-| **段 4 · 身份改标压轴** | 最后 2 行 FF | `C2/B37 = 0x416a0942`（`DEVIDA → 0x20B5`）<br>`C2/B38 = 0x416a0982`（`DEVIDB → 0x20B5`）<br>*(注：以上两条均为本教程两张实卡同窗烧成验证的稳定值，与 `cmp170hx-ffcalc --a100` 一致；社区 CiMP v2.2.0 另有针对 SR-IOV VF 将 `DEVIDB` 设为 `0x20F5 / 0x41ea0982` 或不烧 `DEVIDB` 的方案，本教程两卡未实测 `0x20F5`)* | **强制放最后两行**：万一前段中止，卡仍保持原厂 `20c2` 可正常启动；`DEVIDA` 与 `DEVIDB` 同一窗口成对烧完，避免双 ID 不一致 |
+| **段 4 · 身份改标压轴** | 最后 2 行 FF | `C2/B37 = 0x416a0942`（`DEVIDA → 0x20B5`）<br>`C2/B38 = 0x416a0982`（`DEVIDB → 0x20B5`，本教程两张实卡已验证稳定）<br>*(注：此前受旧版 `cmp170hx-ffcalc` 注释影响，本教程两卡将 `DEVIDB` 烧为了 `0x20B5`；上游 `ffcalc` 已于 2026-12-07 PR #3 纠错，与 CiMP v2.2.0 一致确认原厂 A100 80GB PCIe 的标准 VF ID 为 `DEVIDB = 0x20F5 / 0x41ea0982`。**本教程两卡尚未尝试补烧 `0x20F5`**，详见下方 §六.3)* | **强制放最后两行**：万一前段中止，卡仍保持原厂 `20c2` 可正常启动；`DEVIDA` 与 `DEVIDB` 同一窗口成对烧完，避免双 ID 不一致 |
 
 > **绝对硬件红线**：
 > 1. **严禁触碰 `row 0 / row 1`**；
 > 2. **严禁碰 `rows 6/7 bit 29`（`ECC_EN_CONTROL`）**，置 1 会永久锁死硬件 ECC；
 > 3. **严禁对硬行写入完整目标字**（必须严格写 0→1 增量 `delta`）；
 > 4. 生成 `plan.json` 后，务必离线跑通 `cmp170hx-ffcalc` / `fuseplan` 回放校验与 `--self-test cold1.json`（全项 PASS）才能开窗！
+
+### 3. 社区 2026-12 新增可选补烧与硬件进展（⚠️ 以下全部项目本教程实卡均「未尝试」）
+
+> **重要说明**：本节整理自 `cmp.wiki`（Allspark 2026-12-14 版）与社区上游仓库最新记录，**本教程作者的两张实卡均未亲自尝试或实测以下任何一项**，仅作信息归档供后续按需参考；实操前请务必自行在目标卡上做好完整备份与风险评估。
+
+#### ① 常规安全 FF 池可选补烧项（`bit 5 = 0`，可后写覆盖，⚠️ 本教程未尝试）
+
+| 功能 | Chain / Block | 变更关系 | 32-bit FF 烧录字 | 社区实证与说明 |
+|---|---|---|---|---|
+| **SR-IOV（20 VFs）+ ARI** | `C2/B46` | 常见 `0xa000 → 0x8000`（清 `MAGIC_BITS_D` bit D19） | `0x80000b82` | 解除 `0x8871C[0]` 隐藏，冷启后暴露 SR-IOV（20 VFs）与 ARI（须永久烧写 + 冷启，SW-IFF 不可见；仅 PVE/KVM 多虚拟机切分需要，裸机/Docker 无需） |
+| **原生 MSI-X 中断** | `C2/B47` | 常见 `0x0051 → 0x0000`（清 D22/D26/D28，同时保持 Gen4 D25=0） | `0x00000bc2` | 解除 `0x8841C[29]`（`HIDE_MSIX_CAP`），与 `C2/B46=0x8000` 联用可将 `OPT_PCIE_MAGIC_BITS_D` 精确对齐至原厂 A100 值 `0x00200000`（取代原 Gen4 记录 `0x00510bc2`） |
+| **原厂标准 VF ID `0x20F5`** | `C2/B38` | `0x416a → 0x41ea`（`DEVIDB: 0x20B5 → 0x20F5`） | `0x41ea0982` | 2026-12-07 `cmp170hx-ffcalc` PR #3 与 CiMP v2.2.0 确认原厂 A100 80GB PCIe 的 `DEVIDB` 规范值为 `0x20F5`；若此前已烧 `0x20B5` 且有严格 vGPU/SR-IOV 对标需求，可在 FF 池追加覆盖修正 |
+
+#### ② 实验性高危 IFF 前置写入（`rows 484..487`，`bit 5 = 1`，⚠️ 高风险 · 本教程未尝试）
+- **全 VBIOS 通用 HBM 1728 MHz**：社区 2026-12-14 记录了在紧邻原厂 IFF 起点（`IFF_RECORD 0x820050` 通常为 `row 488`）前的空行（如 `rows 486..487`）前置写入 `WRITE_DW 0x00001434 (NV_PBUS_SW_SCRATCH(13))`：命令字 **`0x0001437d`**（`bit 5 = 1`）+ 数据字 **`0x00014001`**，可在包括原厂 A100 VBIOS 在内的任意 VBIOS 上让 `devinit` 自动将 HBM 训至 `1728 MHz`（带宽约 +14%）。
+- ⚠️ **高危提示**：① 并非每张卡在 10 FBP 全开下都稳跑 `1728 MHz`（社区有报 Xid 案例），务必先软件测试确认稳定再评估；② **绝不可在低行号置 `bit 5 = 1`**（会截断 FF 池软变砖）；③ 本仓库 `scripts/burn_col_ff.py` 默认拦截 `bit 5 = 1` 与 `row > 486`；若误烧或不稳需再开窗将对应行烧成 `0xFFFFFFFF` 跳过。
+
+#### ③ 纯板级硬件补改与社区纠偏（无需再开熔丝金窗，⚠️ 本教程未尝试）
+- **缺电容批次 PCIe 后 8 lane 补焊**：部分 170HX PCB 缺后 8 lane 耦合电容（最高跑 Gen4 x8 / ~13 GB/s），物理补焊 16 颗 `0402 220 nF` 电容即可补满 Gen4 x16（~25–26 GB/s）。
+- **双卡真 NVLink 物理点亮（2026-12-08 重大纠偏）**：此前流传的“不焊 `U11`、靠软件设 `refclk=pcie` / `RMNvLinkSelectRefclk` 借 PCIe 时钟点亮 NVLink”**已被社区实卡证伪**（GA100 内部无对应时钟 mux）；可靠物理方案唯有 **PCB 锡桥短接 `U11` 焊盘**（由桥接器时钟驱动）或接入低抖动（~150 fs）等长 **`156.25 MHz` 外部参考时钟** + NVLink 桥接器。
+- **HBM 硬件加压 + 时序调优路线（仅限保留 170HX 原厂 VBIOS）**：[`repeaterdroid/cmp170hx-hbm-vhbm-timings-remapper`](https://github.com/repeaterdroid/cmp170hx-hbm-vhbm-timings-remapper) 记录了通过第二颗 MP2888B（I2C `0x26`）在驱动加载前抬升 `HBMVDD` 并收紧 `CL=46` 时序冲击更高带宽（与刷 A100 VBIOS 属两条互斥路线）。
+
+#### ④ 截至 2026-12 仍无公开安全硬件永久解的边界项（切勿盲烧）
+- **PCIe P2P 永久硬件 IFF**：`NV_P2P_SECURE (0x00821030)` 无熔丝 undo 位；虽有改写/前置 IFF 窗重定向硬件 Trap 的理论思路，但**社区目前并无公开、经独立复现验证的 32-bit IFF P2P 烧录字与安全工具**，极易触碰 `bit 5` 导致 `GFW_BOOT 0x01`。双卡需要 P2P 时请优先采用免开窗软件/驱动方案（见 §十三）。
+- **10-bit PCIe Tags**：`OPT_XVE_10B_TAG_REQUESTER_DISABLE` 无 undo 位，全网仍属不可解（不影响 Gen4 x16 跑满 ~25–26 GB/s，单卡体感影响 < 1%）。
 
 ---
 
@@ -409,7 +434,10 @@ sudo python3 cimp_a100.py patch-inforom \
 - **它不能替代电击硬解**：它只支持**已经刷成 `10de:20b5` 的 A100 卡**，每次开机在 `nvidia` 驱动加载前用 SEC2 易失性重写寄存器。
 - **按本文做完全熔丝硬解 + InfoROM + 官方驱动 `romOverride` 后，单卡日常完全不需要装它**：它的 `fma`（FP64/全速）、`sm_reconfig`（最后 4 SM）、`ecc` 三项我们已经全部永久硬解闭环，零第三方内核模块更稳。
 - **仅在以下两种进阶需求下才考虑按需启用它**（且关闭与硬解重叠的 `fma/sm_reconfig/ecc`）：
-  1. **多卡同机跑张量并行需要 PCIe P2P（`p2p=on`）**：`NV_P2P` 无熔丝 undo 位，可借其开机 trap 30 拦截 `0x821030` 返回 `0`（还需搭配支持 BAR1 P2P 的开源驱动，且双卡须插在**同一颗 CPU Root Complex** 下，跨路易 kernel panic）；
+  1. **多卡同机跑张量并行需要 PCIe P2P（⚠️ 本教程单卡未实测）**：`NV_P2P (0x821030)` 无熔丝 undo 位且尚无公开复现的永久 IFF 烧录字，双卡推荐走免开窗软件/驱动方案（须插在**同一颗 CPU Root Complex** 下，跨路易 kernel panic，且**切勿单配 `ForceP2P=0x11`**——单开该注册表项仅造假显示 OK、实传 0 字节或死机）：
+     - **BAR1 P2P 开源驱动**：[`aikitoria/open-gpu-kernel-modules`](https://github.com/aikitoria/open-gpu-kernel-modules)（已适配至 `620.85.02`，利用 128 GB BAR1 + `iommu=pt` 直接互拷，Gen4 实测 ~20–26 GB/s 单向）；
+     - **A100 `20b5` 补丁方案**：[`satspace-cpu/cmp170hx-linux-p2p`](https://github.com/satspace-cpu/cmp170hx-linux-p2p)（`gpu_unlock 3.0.0-beta` + `a100-p2p-20b5.patch`，社区 2026-12-14 实测 A100↔A100 双向达 ~49.97 GB/s）；
+     - **Trap 30 轻量模块**：`a100-unlock-lite` 仅启用 `p2p=on`（关闭已硬解的 `fma/sm_reconfig/ecc`），开机前打开 `0x13affc` 并用 SYS Trap 30 拦截 `0x821030` 返回 `0`。
   2. **极限探索 HBM2e 显存超频（`mclk`）**：支持运行期通过 `FB stop` + HBM PLL NDIV 将显存从 1512 MHz 尝试超至 1620–1728 MHz（实测长稳风险高于核心降压，且开启了本文 §十 的原生 ECC 计数后，超频一旦出现任何 CE 报错即可第一时间察觉）。
 
 ---
@@ -441,7 +469,8 @@ sudo python3 cimp_a100.py patch-inforom \
 | [`darkmaniac7/cmp170hx-8gb-vfi-tools`](https://github.com/darkmaniac7/cmp170hx-8gb-vfi-tools) | Isaac Maple (`darkmaniac7`) | CiMP v2.2.0 一站式台架套件、`push2/push3` 固件补丁、三维/谷值猎窗（`SWEET_SPOT` / `OVERLAP_EDGE` / `trough_hunter`）、`GPC 0` `SYS_PIPE` 防砖规则、离线熔丝规划器及 `cimp a100` 转换与 InfoROM 工具链 |
 | [Allspark: CMP 170HX to A100 unlock guide](https://cmp.wiki/wiki/Allspark:_CMP_170HX_to_A100_unlock_guide) & [cmp.wiki](https://cmp.wiki/) | Petri Krohn 及 cmp.wiki 社区 | GA100 熔丝架构、FF 与硬行列熔丝烧录规则、A100 VBIOS 跨刷、ECC / MIG / vGPU / SR-IOV / P2P 硬件边界的权威参考 |
 | [`sayhellotojungle/cmp170hx-ffcalc`](https://github.com/sayhellotojungle/cmp170hx-ffcalc) | `sayhellotojungle` | GA100 熔丝链位图定义、FF 记录编解码与离线回放模拟器 |
-| [`repeaterdroid/cmp170hx-mig-nvdec-nvjpg-ofa-unlock`](https://github.com/repeaterdroid/cmp170hx-mig-nvdec-nvjpg-ofa-unlock) | `repeaterdroid` | MIG（`SYS_PIPE`）、5×NVDEC、NVJPG 与 OFA 熔丝位逆向与功能实测验证 |
+| [`repeaterdroid/cmp170hx-mig-nvdec-nvjpg-ofa-unlock`](https://github.com/repeaterdroid/cmp170hx-mig-nvdec-nvjpg-ofa-unlock) & [`cmp170hx-hbm-vhbm-timings-remapper`](https://github.com/repeaterdroid/cmp170hx-hbm-vhbm-timings-remapper) | `repeaterdroid` | MIG（`SYS_PIPE`）、5×NVDEC、NVJPG 与 OFA 熔丝位逆向验证，以及原厂 170HX VBIOS 下的 HBMVDD 独立调压与 `CL=46` 时序研究 |
+| [`satspace-cpu/cmp170hx-linux-p2p`](https://github.com/satspace-cpu/cmp170hx-linux-p2p) | `satspace-cpu` | 已转 `20b5` A100 与 170HX 混插下的 Linux PCIe P2P 实测与补丁方案（`P2P-A100.md`） |
 | [`y0usaf/nvflashk-linux`](https://github.com/y0usaf/nvflashk-linux) | `y0usaf` | 可审计的 Linux NVFlash 跨 PCI ID 刷写补丁工具 |
 | [`Zagitta/gpu-unlock`](https://github.com/Zagitta/gpu-unlock) | `Zagitta` | `romOverride` 内存级 VBIOS 覆盖表生成逻辑（`vbios.c`）与 `gpu-unlock 3.0` 纯软件 InfoROM 修补工具 `patch_inforom.py` 的原始来源 |
 | [`sczhengyabin/a100-unlock-lite`](https://github.com/sczhengyabin/a100-unlock-lite) & [`PR #2`](https://github.com/sczhengyabin/a100-unlock-lite/pull/2) | `sczhengyabin`、`fouvy` | 已转 A100 卡的软解模块架构参考（PCIe P2P trap 30 / HBM 显存超频）、详尽的 BAR0 ECC 寄存器位定义文档及 10 卡实测的 InfoROM `IMG/EEN/ECC` 修补验证 |
