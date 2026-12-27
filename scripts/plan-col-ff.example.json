@@ -15,6 +15,26 @@
       ]
     },
     {
+      "kind": "ff",
+      "row": 301,
+      "expected_before": "0x00000000",
+      "write_wdata": "0x80000b82",
+      "expected_after": "0x80000b82",
+      "fields": [
+        "opt_pcie_magic_bits_d_sriov_ari_c2_b46"
+      ]
+    },
+    {
+      "kind": "ff",
+      "row": 302,
+      "expected_before": "0x00000000",
+      "write_wdata": "0x00000bc2",
+      "expected_after": "0x00000bc2",
+      "fields": [
+        "opt_pcie_magic_bits_d_gen4_msix_10bittag_c2_b47"
+      ]
+    },
+    {
       "kind": "col",
       "row": 6,
       "expected_before": "0xREPLACE_ROW6_FROM_COLD1",
@@ -112,10 +132,10 @@
       "kind": "ff",
       "row": 321,
       "expected_before": "0x00000000",
-      "write_wdata": "0x416a0982",
-      "expected_after": "0x416a0982",
+      "write_wdata": "0x41ea0982",
+      "expected_after": "0x41ea0982",
       "fields": [
-        "devidb_20b5_c2_b38_always_last_pair"
+        "devidb_20f5_c2_b38_always_last_pair"
       ]
     }
   ]

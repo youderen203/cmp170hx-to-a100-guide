@@ -1,7 +1,7 @@
 # CMP 170HX 8GB → 满血 A100 80GB PCIe 完整实战教程
 
 > **适用对象**：NVIDIA CMP 170HX 8GB（`10de:20c2`，GA100 核心，硬件板载 10 颗完好 FBP / 80 GiB HBM2e）
-> **最终形态**：**零拆卡、零编程器、零第三方内核驱动补丁**——纯原厂官方开源驱动直认 **NVIDIA A100 80GB PCIe（`10de:20b5`）**，解锁 **124–126 SM**、**80 GiB HBM2e**、**128 GB BAR1**、**PCIe Gen4 x16**、**全速 FP64 / TF32 / BF16 / FP16 / INT8**、**5×NVDEC + NVJPG + OFA**、**MIG 8/8**、**全栈原生硬件 ECC（HBM2e 显存 + L2 高速缓存 + SM/片上 SRAM 全部 `nvidia-smi` 可观测，零显存扣减）+ Hardware Row Remapper**，并支持纯官方驱动内存级降压超频。
+> **最终形态**：**零拆卡、零编程器、零第三方内核驱动补丁**——纯原厂官方开源驱动直认 **NVIDIA A100 80GB PCIe（`10de:20b5`）**，解锁 **124–126 SM**、**80 GiB HBM2e**、**128 GB BAR1**、**PCIe Gen4 x16**、**原生 MSI-X（`Enable+`）+ SR-IOV 20 VFs + ARI + 10-bit PCIe Tags**（`MAGIC_BITS_D = 0x00200000` 逐位对齐零售 A100）、**全速 FP64 / TF32 / BF16 / FP16 / INT8**、**5×NVDEC + NVJPG + OFA**、**MIG 8/8**、**全栈原生硬件 ECC（HBM2e 显存 + L2 高速缓存 + SM/片上 SRAM 全部 `nvidia-smi` 可观测，零显存扣减）+ Hardware Row Remapper**，并支持纯官方驱动内存级降压超频。
 > **风险与合规声明**：
 > 1. 本流程涉及 **1.8V 硬件飞线、VRM 电压毛刺注入（VFI）、OTP 熔丝永久烧录、跨刷 VBIOS 与修补 InfoROM**，操作失误有永久损卡风险。**每张卡必须逐卡独立推导熔丝计划，严禁跨卡照抄任何熔丝数值。**
 > 2. 本仓库**仅包含中文实战文档与原创辅助脚本**，**不包含**任何 NVIDIA 专有固件、VBIOS ROM、InfoROM 或闭源刷写工具二进制文件；所有上游工具均以官方/开源仓库链接明确标注与致谢（详见 [§十五、引用与致谢](#十五引用与致谢references--credits)）。
@@ -33,9 +33,9 @@
 | 可用显存 | 8 GiB（被熔丝屏蔽） | **80 GiB HBM2e（`81920 MiB`）**（10/12 FBP 物理硬上限，开 ECC 零容量扣减） |
 | 计算单元（SM） | 70 SM | **124–126 SM**（按单卡物理坏块天花板，高于市售 108 SM） |
 | BAR1 映射空间 | 小 BAR | **128 GB BAR1** |
-| PCIe 链路 | Gen1/Gen2 受限 | **PCIe Gen4 x16**（直插主板实测 H2D ~25 GB/s / D2H ~26 GB/s） |
+| PCIe 链路与高级特性 | Gen1/Gen2 受限，无 MSI-X / SR-IOV / 10-bit Tags | **PCIe Gen4 x16**（直插主板实测 H2D ~25 / D2H ~26 GB/s）+ **原生 MSI-X（`Enable+`）** + **SR-IOV 20 VFs + ARI** + **10-bit PCIe Tags（`10BitTagComp+ / 10BitTagReq+`）**，`MAGIC_BITS_D = 0x00200000` 对齐零售 A100 |
 | 算力速率限制 | 多项限速开启 | **全精度满速**（FP64 ~18.5–19.7 / FP32 ~20.6–21.5 / TF32 ~114 / BF16 ~242–248 TFLOPS） |
-| 媒体引擎 / MIG / vGPU | 屏蔽 | **5×NVDEC + 1×NVJPG + OFA**、**MIG 8/8（`1g.10gb`）**、vGPU / Row Remapper（`Max 640 bank`） |
+| 媒体引擎 / MIG / vGPU | 屏蔽 | **5×NVDEC + 1×NVJPG + OFA**、**MIG 8/8（`1g.10gb`）**、vGPU / SR-IOV（`DEVIDB = 0x20F5`）/ Row Remapper（`Max 640 bank`） |
 | 全栈硬件 ECC | 关闭 | **HBM2e DRAM（20 分区侧带 `0x41`）+ L2 高速缓存 + SM/片上 SRAM 全部开启**，`nvidia-smi` 原生显示 `ECC Mode: Enabled` 且所有 CE/UCE 计数实时可观测 |
 | 驱动程序 | 需补丁 / 受限驱动 | **纯官方原版开源驱动直认**（推荐 `nvidia-driver-615/620-open`，免任何内核补丁，换机即插即用） |
 
@@ -44,9 +44,10 @@
 2. **全栈硬件 ECC 已可纯软件免拆机补齐（无需 CH341A 编程器！）**：
    - 仅烧完 `OPT_ECC_EN` + 刷 A100 VBIOS 时，20 分区 HBM2e 侧带 ECC 已在硬件生效，但因出厂 InfoROM 缺少 `EEN`/`ECC` 对象，`nvidia-smi` 会报 `ECC: N/A`；
    - 在无驱动维护态下通过官方 **`nvflash --flashinforom`** 纯软件给本卡原厂 InfoROM 同步 `IMG` PCI ID 并追加 `EEN(enabled)` + `ECC`（**只改 InfoROM 区、不动 VBIOS、零拆卡**），冷启后纯官方驱动即自动点亮 **HBM2e 显存 + L2 高速缓存 + SM/片上 SRAM 全栈原生 ECC** 与 **Hardware Row Remapper**。
-3. **两项普通熔丝无法永久开启的能力**：
-   - **多卡 PCIe P2P**：`NV_P2P` 在硅片上没有 undo 撤销位，无法靠常规 FF/硬行熔丝开启（强烧高危 IFF 窗极易变砖，强烈不推荐）；单卡用不到，未来双卡同机若真需要 P2P，可在软件层按需开启（见 §十三）。
-   - **不可达硬件项**：10-bit PCIe Tags（无 undo 位）、NVENC / 显示输出 / RT Core（GA100 芯片物理不存在）。
+3. **剩余常规熔丝无法永久开启的硬件边界**：
+   - **多卡 PCIe P2P**：`NV_P2P` 在硅片上没有 undo 撤销位，无法靠常规 FF/硬行熔丝开启（强烧高危 IFF 窗极易变砖，且尚无公开经独立复现验证的 32-bit IFF P2P 烧录字，强烈不推荐）；单卡用不到，未来双卡同机若真需要 P2P，可在软件层按需开启（见 §十三）。
+   - **芯片物理不存在项**：NVENC / 显示输出 / RT Core（GA100 架构物理不存在）。
+   - *(2026-12-27 实测纠偏：此前网传不可解的 **10-bit PCIe Tags** 已在两张实卡上证实可随 `C2/B47 = 0x00000bc2` 与原生 MSI-X 同步永久硬解，冷启后 `lspci -vv` 实机点亮 `10BitTagComp+ 10BitTagReq+`！)*
 
 ---
 
@@ -212,9 +213,9 @@ GA100 熔丝由 **FF 覆盖池（`rows 222..486`，后者覆盖前者）** 与 *
 | 阶段 | 行数 | 烧录内容 | 安全设计目的 |
 |---|---:|---|---|
 | **段 1 · 金丝雀** | 1 行 FF | `C2/B39`（清 `bit 9`，保留原其余位含 `bit 1`；常见原值 `0x0782 → 0x0582`，即 `0x058209c2`） | 活体检验本窗 VPP 与写/回读通路；异常立即止损，零硬行风险 |
-| **段 2 · 全套 FF 解锁** | ~21 行 FF | ① **80 GiB 显存**：`C1/B5, B6, B7, B19, B20`（对齐本卡 `FBP/FBPA/FBIO/ROP_L2` 坏块）；<br>② **满血 SM + 5×NVDEC**：`C1/B8`（合并 5×NVDEC）+ `C1/B11..B17`（对齐本卡坏 TPC/PES）；<br>③ **PCIe Gen4**：按本卡原值清对应屏蔽位——`C2/B47`（常见 `0x0059 → 0x0051`，即 `0x00510bc2`）、`C2/B49`（常见 `0x00e4 → 0x0024`，即 `0x00240c42`）；<br>④ **媒体 / MIG / NVLink**：`C1/B9`（常见 `0x0004 → 0x0000`，即 `0x00000241`）、`C1/B23`（按 `OPT_SYS_PIPE_DEFECTIVE` 计算，严防误关 `SYS_PIPE 0`；全完好时为 `0x000005c1`）；<br>⑤ **RECONFIG 清零**：按本卡 `C1/B24..B28` 实际非零字节动态清零（如 `C1/B26` / `C1/B27`）；<br>⑥ **全精度算力解锁**：`C2/B78 (0x00001382)` + **`C2/B79`（保留本卡高字节清低字节）** | 全部在可覆写 FF 池内，共享块合并写入省 OTP 行 |
+| **段 2 · 全套 FF 解锁** | ~22 行 FF | ① **80 GiB 显存**：`C1/B5, B6, B7, B19, B20`（对齐本卡 `FBP/FBPA/FBIO/ROP_L2` 坏块）；<br>② **满血 SM + 5×NVDEC**：`C1/B8`（合并 5×NVDEC）+ `C1/B11..B17`（对齐本卡坏 TPC/PES）；<br>③ **PCIe Gen4 + SR-IOV + 原生 MSI-X + 10-bit Tags**：推荐直接一步到位烧 **`C2/B46 = 0x80000b82`** + **`C2/B47 = 0x00000bc2`** + **`C2/B49 = 0x00240c42`**（将 `OPT_PCIE_MAGIC_BITS_D` 精确对齐零售 A100 值 `0x00200000`，同步点亮 Gen4 / MSI-X / SR-IOV 20 VFs / ARI / 10-bit Tags；两张实卡已验证）；<br>④ **媒体 / MIG / NVLink**：`C1/B9`（常见 `0x0004 → 0x0000`，即 `0x00000241`）、`C1/B23`（按 `OPT_SYS_PIPE_DEFECTIVE` 计算，严防误关 `SYS_PIPE 0`；全完好时为 `0x000005c1`）；<br>⑤ **RECONFIG 清零**：按本卡 `C1/B24..B28` 实际非零字节动态清零（如 `C1/B26` / `C1/B27`）；<br>⑥ **全精度算力解锁**：`C2/B78 (0x00001382)` + **`C2/B79`（保留本卡高字节清低字节）** | 全部在可覆写 FF 池内，共享块合并写入省 OTP 行 |
 | **段 3 · 8 行硬行增量** | 4 对（8 行） | 全部严格只写 delta，且烧前断言 `(cur & delta) == 0` 并过 RIR 双布局校验：<br>① **`rows 6/7`**：核心必烧 `bit 27`（FP64 满速）+ `bit 28`（`OPT_ECC_EN`，**严禁碰 bit 29 `ECC_EN_CONTROL`!**），可选 `bit 18`（OpenGL，合并 delta `0x18040000`）；<br>② **`rows 48/49`**：delta `0x00000020`（`OPT_ROW_REMAPPER_EN`）；<br>③ **`rows 22/23`** *(vGPU / SR-IOV 必选，纯算力可选)*：delta `0x00080000`（`OPT_VGX_EN`）；<br>④ **`rows 2/3`** *(可选)*：delta `0x00200000`（TTU / poison） | 不可逆位放在中后段，确保 VPP 与通路已被前 22 行充分证实 |
-| **段 4 · 身份改标压轴** | 最后 2 行 FF | `C2/B37 = 0x416a0942`（`DEVIDA → 0x20B5`）<br>`C2/B38 = 0x416a0982`（`DEVIDB → 0x20B5`，本教程两张实卡已验证稳定）<br>*(注：此前受旧版 `cmp170hx-ffcalc` 注释影响，本教程两卡将 `DEVIDB` 烧为了 `0x20B5`；上游 `ffcalc` 已于 2026-12-07 PR #3 纠错，与 CiMP v2.2.0 一致确认原厂 A100 80GB PCIe 的标准 VF ID 为 `DEVIDB = 0x20F5 / 0x41ea0982`。**本教程两卡尚未尝试补烧 `0x20F5`**，详见下方 §六.3)* | **强制放最后两行**：万一前段中止，卡仍保持原厂 `20c2` 可正常启动；`DEVIDA` 与 `DEVIDB` 同一窗口成对烧完，避免双 ID 不一致 |
+| **段 4 · 身份改标压轴** | 最后 2 行 FF | `C2/B37 = 0x416a0942`（`DEVIDA → 0x20B5`，物理功能 PF 主 ID）<br>`C2/B38 = 0x41ea0982`（`DEVIDB → 0x20F5`，原厂 A100 80GB PCIe 标准 VF ID，本教程两张实卡已于 2026-12-27 补烧实测通过；若早期已烧为 `0x20B5 / 0x416a0982` 亦可正常稳定运行，有 SR-IOV / vGPU 对标需求时可追加 1 行 FF 覆写为 `0x41ea0982`） | **强制放最后两行**：万一前段中止，卡仍保持原厂 `20c2` 可正常启动；`DEVIDA` 与 `DEVIDB` 同一窗口成对烧完，避免双 ID 不一致 |
 
 > **绝对硬件红线**：
 > 1. **严禁触碰 `row 0 / row 1`**；
@@ -222,17 +223,17 @@ GA100 熔丝由 **FF 覆盖池（`rows 222..486`，后者覆盖前者）** 与 *
 > 3. **严禁对硬行写入完整目标字**（必须严格写 0→1 增量 `delta`）；
 > 4. 生成 `plan.json` 后，务必离线跑通 `cmp170hx-ffcalc` / `fuseplan` 回放校验与 `--self-test cold1.json`（全项 PASS）才能开窗！
 
-### 3. 社区 2026-12 新增可选补烧与硬件进展（⚠️ 以下全部项目本教程实卡均「未尝试」）
+### 3. 2026-12 进阶补烧与硬件进展（区分「✅ 双卡已实测」与「⚠️ 未尝试」）
 
-> **重要说明**：本节整理自 `cmp.wiki`（Allspark 2026-12-14 版）与社区上游仓库最新记录，**本教程作者的两张实卡均未亲自尝试或实测以下任何一项**，仅作信息归档供后续按需参考；实操前请务必自行在目标卡上做好完整备份与风险评估。
+#### ① 常规安全 FF 池补烧项（`bit 5 = 0`，✅ 2026-12-27 已在本教程两张 126 SM / 124 SM 实卡全部实机验证通过！）
 
-#### ① 常规安全 FF 池可选补烧项（`bit 5 = 0`，可后写覆盖，⚠️ 本教程未尝试）
+> **双卡实机回读证明**：两张已改标 A100 80GB（`10de:20b5`）的实卡通过二次开窗追加以下 3 行 FF 后，冷启实测 `OPT_PCIE_MAGIC_BITS_D` 由 `0x14680000` 精确变为零售满血 A100 值 **`0x00200000`**，`lspci -vv` 同步亮出 **`MSI-X: Enable+ Count=6`**（原厂 `nvidia 620.73.04` 驱动自动启用）、**`SR-IOV (Initial VFs: 20, Total VFs: 20)`**、**`ARI`**，并**意外证实同步硬解了 `10-bit PCIe Tags`（`DevCap2: 10BitTagComp+ 10BitTagReq+`、`DevCtl2: 10BitTagReq+`、`IOVCap: 10BitTagReq+`）**！建议新改卡在首窗直接合并烧录，省去二烧。
 
-| 功能 | Chain / Block | 变更关系 | 32-bit FF 烧录字 | 社区实证与说明 |
+| 功能 | Chain / Block | 变更关系 | 32-bit FF 烧录字 | 实机验收与说明 |
 |---|---|---|---|---|
-| **SR-IOV（20 VFs）+ ARI** | `C2/B46` | 常见 `0xa000 → 0x8000`（清 `MAGIC_BITS_D` bit D19） | `0x80000b82` | 解除 `0x8871C[0]` 隐藏，冷启后暴露 SR-IOV（20 VFs）与 ARI（须永久烧写 + 冷启，SW-IFF 不可见；仅 PVE/KVM 多虚拟机切分需要，裸机/Docker 无需） |
-| **原生 MSI-X 中断** | `C2/B47` | 常见 `0x0051 → 0x0000`（清 D22/D26/D28，同时保持 Gen4 D25=0） | `0x00000bc2` | 解除 `0x8841C[29]`（`HIDE_MSIX_CAP`），与 `C2/B46=0x8000` 联用可将 `OPT_PCIE_MAGIC_BITS_D` 精确对齐至原厂 A100 值 `0x00200000`（取代原 Gen4 记录 `0x00510bc2`） |
-| **原厂标准 VF ID `0x20F5`** | `C2/B38` | `0x416a → 0x41ea`（`DEVIDB: 0x20B5 → 0x20F5`） | `0x41ea0982` | 2026-12-07 `cmp170hx-ffcalc` PR #3 与 CiMP v2.2.0 确认原厂 A100 80GB PCIe 的 `DEVIDB` 规范值为 `0x20F5`；若此前已烧 `0x20B5` 且有严格 vGPU/SR-IOV 对标需求，可在 FF 池追加覆盖修正 |
+| **SR-IOV（20 VFs）+ ARI** | `C2/B46` | 常见 `0xa000 → 0x8000`（清 `MAGIC_BITS_D` bit D19） | `0x80000b82` | ✅ **双卡实测通过**：解除 `0x8871C[0]` 隐藏，冷启后 `lspci -vv` 暴露 `SR-IOV: Initial VFs: 20, Total VFs: 20` 与 `ARI`（须永久烧写 + 冷启，SW-IFF 不可见） |
+| **原生 MSI-X + 10-bit PCIe Tags** | `C2/B47` | 常见 `0x0051 → 0x0000`（清 D22/D26/D28，同时保持 Gen4 D25=0） | `0x00000bc2` | ✅ **双卡实测通过**：解除 `HIDE_MSIX_CAP` 并同步点亮 **`10BitTagComp+ 10BitTagReq+`**；官方驱动下实测 `MSI-X: Enable+ Count=6`；与 `C2/B46=0x8000` 联用可将 `OPT_PCIE_MAGIC_BITS_D` 精确对齐至原厂 A100 值 `0x00200000`（取代旧 Gen4 记录 `0x00510bc2`） |
+| **原厂标准 VF ID `0x20F5`** | `C2/B38` | `0x416a → 0x41ea`（`DEVIDB: 0x20B5 → 0x20F5`） | `0x41ea0982` | ✅ **双卡实测通过**：2026-12-07 `cmp170hx-ffcalc` PR #3 与 CiMP v2.2.0 确认原厂 A100 80GB PCIe 的 `DEVIDB` 规范值为 `0x20F5`；此前已烧 `0x20B5` 的卡可在 FF 池追加 1 行覆盖修正 |
 
 #### ② 实验性高危 IFF 前置写入（`rows 484..487`，`bit 5 = 1`，⚠️ 高风险 · 本教程未尝试）
 - **全 VBIOS 通用 HBM 1728 MHz**：社区 2026-12-14 记录了在紧邻原厂 IFF 起点（`IFF_RECORD 0x820050` 通常为 `row 488`）前的空行（如 `rows 486..487`）前置写入 `WRITE_DW 0x00001434 (NV_PBUS_SW_SCRATCH(13))`：命令字 **`0x0001437d`**（`bit 5 = 1`）+ 数据字 **`0x00014001`**，可在包括原厂 A100 VBIOS 在内的任意 VBIOS 上让 `devinit` 自动将 HBM 训至 `1728 MHz`（带宽约 +14%）。
@@ -244,8 +245,8 @@ GA100 熔丝由 **FF 覆盖池（`rows 222..486`，后者覆盖前者）** 与 *
 - **HBM 硬件加压 + 时序调优路线（仅限保留 170HX 原厂 VBIOS）**：[`repeaterdroid/cmp170hx-hbm-vhbm-timings-remapper`](https://github.com/repeaterdroid/cmp170hx-hbm-vhbm-timings-remapper) 记录了通过第二颗 MP2888B（I2C `0x26`）在驱动加载前抬升 `HBMVDD` 并收紧 `CL=46` 时序冲击更高带宽（与刷 A100 VBIOS 属两条互斥路线）。
 
 #### ④ 截至 2026-12 仍无公开安全硬件永久解的边界项（切勿盲烧）
-- **PCIe P2P 永久硬件 IFF**：`NV_P2P_SECURE (0x00821030)` 无熔丝 undo 位；虽有改写/前置 IFF 窗重定向硬件 Trap 的理论思路，但**社区目前并无公开、经独立复现验证的 32-bit IFF P2P 烧录字与安全工具**，极易触碰 `bit 5` 导致 `GFW_BOOT 0x01`。双卡需要 P2P 时请优先采用免开窗软件/驱动方案（见 §十三）。
-- **10-bit PCIe Tags**：`OPT_XVE_10B_TAG_REQUESTER_DISABLE` 无 undo 位，全网仍属不可解（不影响 Gen4 x16 跑满 ~25–26 GB/s，单卡体感影响 < 1%）。
+- **PCIe P2P 永久硬件 IFF**：`NV_P2P_SECURE (0x00821030)` 无熔丝 undo 位；虽有改写/前置 IFF 窗重定向硬件 Trap 的理论思路（及零星非公开闭源传闻），但**社区目前并无公开、经独立复现验证的 32-bit IFF P2P 烧录字与安全工具**，极易触碰 `bit 5` 导致 `GFW_BOOT 0x01`。双卡需要 P2P 时请优先采用免开窗软件/驱动方案（见 §十三）。
+- **SPI VBIOS 篡改**：GA100 启用硬件 FSP / Hulk 签名校验，直接修改原厂 A100 VBIOS 会触发 `CERT20_VDPA_SIG_INVALID` 拒绝引导，不能靠改 VBIOS 解锁 P2P。
 
 ---
 
@@ -269,10 +270,12 @@ PRIV_MASK (PLM) = 0xFFFFFFFF
 - **路线 B · CiMP v2.2.0 分析式谷值猎手（`--mode trough`）**：
   - 临时用 debug 固件 + NVVDD 采样线跑 2 发浅试探测出单卡真实下欠偏移 `d_card = trough_mv - v_cmd`，随后撤掉采样线直接瞄准硅片目标谷值 `334 → 309 mV` 推进，同样极快。
 
-### 3. 三个极易拖慢进度的隐形坑
+### 3. 五个极易拖慢进度的隐形坑
 - **温度门限（`tmin_c`）坑**：VRM 温度传感器开机空载稳态通常在 `38–40 °C`。如果把下限设在 `40.0 °C` 以上，每次重启都要白等 5–10 分钟不开火 → 下调至 **`37.0–46.0 °C`** 即可开机即打。
 - **`STALLRUN` 过小坑**：连续 `stall` 触发强制重启的阈值太小（如 `8`）会频繁浪费重启时间；测绘期放宽到 `32–36` 可单次启动扫完整列。
 - **VRM Profile 污染陷阱（`0xB9 = 0x0001`）**：某次 `lost` 掉线后若 VRM 未完成 profile 恢复，寄存器 `0xB9` 会残留在 fast 态 `0x0001`（原厂约 `0x0039`），之后固件会 100% 拒绝发射（全 `ABORT / nack`）。遇到 `lost` 后查 `0xBA/0xB9/0x30/0x31/0x32/0x45`，一旦污染只需 **BMC 断电停 20–30 秒再上电**即可复原（不需拔市电）。
+- **二烧（已改标 `20b5` 卡二次开窗）电压上移 & 脉宽微调坑**：FF 池占用变多后，同一张卡二次开窗的反应电压门限可能略微上移（实测非单调慢沿卡整体上移 **`+12.5 mV` / `+2` 档**，从首烧 369 mV 移至 375–388 mV，改用三维 `slow` 慢沿 2 分钟即命中；`overlap` 重叠边卡则实测将脉宽往回缩窄 `3 µs` 即在第 10 发 45 秒内命中），切勿死守首烧固定坐标。
+- **二烧工具链 `park.py` 适配 `20b5` 坑**：对已改标 `10de:20b5` 的卡重开金窗时，除把 `vfi_common.py` / `vfi_snap.py` / `passive_snapshot.py` 切到 `20b5` 外，**`park.py` 里的 `0x20c210de` 也必须同步改为 `0x20b510de`**，否则 `park` 复位会报 `rc 4`；同时在 `park` 归还总线后若 BAR0 读到 `0xffffffff`，执行一次 `bar0.restore(bdf)` 即可恢复而无需重启。
 
 ---
 
@@ -335,12 +338,15 @@ PRIV_MASK (PLM) = 0xFFFFFFFF
 ### 2. 纯净环境防坑检查（非常重要！）
 `nvflash 5.867` 执行 `--save / --flashinforom` 时有两道严格检查：
 1. **不能在曾经加载过 `nvidia-open`（GSP 已启动）的当前开机周期里 `rmmod` 后直接刷**（会报 `A system restart might be required`）——必须冷启进入**从未加载过 `nvidia` 的无驱动维护态**；
-2. **宿主机如果有会定时调用 `nvidia-smi` / `pynvml` 的监控或风扇脚本，必须先停掉**，否则它们或 `systemd-udevd` 会自动建出 `/dev/nvidiactl`，导致 `nvflash` 误判驱动仍在载而拒绝执行！
+2. **宿主机如果有会定时调用 `nvidia-smi` / `pynvml` 的监控、容器或风扇脚本，必须先停掉**；若 `systemd-udevd` 仍通过 socket 反复触发 `modprobe nvidia-drm` 并在刷写间隙重新建出 `/dev/nvidiactl`，会导致 `nvflash` 误判驱动仍在载而拒绝执行！刷写期间可临时暂停 udevd 及其 sockets，刷完回读核验完毕后立即恢复：
    ```bash
-   # 确认零 nvidia 模块，必要时临时停掉 GPU 监控服务与 udevd 并清理残留设备节点
+   # 确认零 nvidia 模块，必要时临时停掉 GPU 监控服务与 udevd sockets 并清理残留设备节点
+   sudo systemctl stop systemd-udevd-control.socket systemd-udevd-kernel.socket systemd-udevd-varlink.socket systemd-udevd.service
    lsmod | grep -i nvidia                  # 必须为空
-   sudo rm -f /dev/nvidiactl /dev/nvidia*  # 若被监控或 udev 重建，先停监控/udevd 再删
+   sudo rm -f /dev/nvidiactl /dev/nvidia*  # 清理残留节点
    sudo setpci -s <BDF> COMMAND=0x0002     # 确保内存解码开启
+   # ... 执行 patch-inforom / nvflash 回读核验完毕后再恢复 udevd ...
+   sudo systemctl start systemd-udevd-control.socket systemd-udevd-kernel.socket systemd-udevd-varlink.socket systemd-udevd.service
    ```
 
 ### 3. 备份 → 干跑 → 刷写 → 逐字节回读校验

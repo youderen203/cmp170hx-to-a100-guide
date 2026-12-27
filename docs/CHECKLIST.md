@@ -18,7 +18,8 @@
 - [ ] 起始空白 FF 行号、坏块掩码、`TPC_RECONFIG`、`C2/B79` 高 8 位、硬行现值**全部独立源自本卡 dump**
 - [ ] `OPT_SYS_PIPE_DISABLE` 严格等于 `OPT_SYS_PIPE_DEFECTIVE & 0xFF`（**未 OR `GPC_DISABLE`**）
 - [ ] 硬行严格只写增量 `delta`，**未触碰 `row 0/1` 与 `rows 6/7 bit 29 (ECC_EN_CONTROL)`**
-- [ ] `DEVIDA = 0x20B5 (0x416a0942)` / `DEVIDB = 0x20B5 (0x416a0982)` 放在计划最后两行（同窗成对烧完）
+- [ ] 推荐一步到位合并烧录 `C2/B46 = 0x80000b82`（SR-IOV 20 VFs + ARI）与 `C2/B47 = 0x00000bc2`（Gen4 + 原生 MSI-X + 10-bit Tags，`MAGIC_BITS_D → 0x00200000`）
+- [ ] `DEVIDA = 0x20B5 (0x416a0942)` / `DEVIDB = 0x20F5 (0x41ea0982)` 放在计划最后两行（同窗成对烧完）
 - [ ] 已跑通 `ffcalc / fuseplan` 回放模拟 + `python3 scripts/burn_col_ff.py --plan plan.json --self-test cold1.json` 全项 PASS
 
 ## 阶段 D · 接 `PEX_RST`、猎窗与烧录
@@ -39,7 +40,7 @@
 ## 阶段 F · 终极毕业验收
 - [ ] `nvidia-smi`：`NVIDIA A100 80GB PCIe` / `81920 MiB` / `92.00.a0.00.03` / `Volatile Uncorr. ECC = 0`
 - [ ] `nvidia-smi -q -d ECC,ROW_REMAPPER`：`ECC Mode: Enabled / Enabled`，全部 SRAM & DRAM 计数为 `0`，`Max 640 bank(s)`
-- [ ] `lspci -vv`：`LnkSta: 16GT/s, Width x16`、`Region 1 [size=128G]`
+- [ ] `lspci -vv`：`LnkSta: 16GT/s, Width x16`、`Region 1 [size=128G]`、`MSI-X: Enable+ Count=6`、`SR-IOV: Total VFs: 20`、`ARI`、`10BitTagComp+ 10BitTagReq+`
 - [ ] `nvidia-smi mig -lgip`：`1g.10gb` 8/8 free；5×NVDEC / NVJPG / OFA 可用
 - [ ] 8192² 全精度 GEMM 达标 + 76 GiB 显存满扫 0 错块 + `dmesg` 全程 `0 Xid / 0 AER`
 - [ ] （可选）官方驱动 `romOverride` 降压 + `scripts/set_uv.py` 生效，待机 `P8 ~41 W`
